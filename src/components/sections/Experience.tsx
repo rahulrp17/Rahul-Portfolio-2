@@ -7,6 +7,13 @@ import { EXPERIENCE } from "@/lib/site";
 const MAP_D =
   "M 24 672 C 150 660 130 560 280 556 C 470 550 450 462 610 462 C 760 462 740 352 890 300";
 
+/* Stacked (portrait) layout: a compact route in the free lane to the right of
+   the character, drawing from under the header down to the glass card. The
+   lane keeps a fixed 36:100 aspect (CSS aspect-ratio), so the drawing scales
+   uniformly and the closing pin (same lane math in CSS) always lands on the
+   path end. */
+const MAP_D_STACK = "M 30 0 C 30 28 6 30 6 54 C 6 78 24 76 20 100";
+
 /* pin positions as fractions of the 1360 × 760 map viewBox */
 const STOPS = [
   { left: "20.59%", top: "73.16%" },
@@ -36,7 +43,7 @@ export default function Experience() {
         );
       }
 
-      const path = el.querySelector<SVGPathElement>(".exp-route");
+      const paths = gsap.utils.toArray<SVGPathElement>(".exp-route", el);
       const card = el.querySelector<HTMLElement>(".exp-card");
       const stops = gsap.utils.toArray<HTMLElement>(".exp-stop", el);
 
@@ -51,10 +58,19 @@ export default function Experience() {
         },
       });
 
-      // the route draws itself
-      if (path) {
-        tl.fromTo(path, { strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: 0.72 }, 0);
-      }
+      // the route draws itself (wide + stacked layouts; one is hidden by CSS).
+      // Dash length is the path's real user-space length, so the visible stroke
+      // is always one contiguous segment (pathLength=1 + non-scaling-stroke
+      // renders fragments mid-draw in Chromium).
+      paths.forEach((p) => {
+        const len = Math.max(1, p.getTotalLength());
+        tl.fromTo(
+          p,
+          { strokeDasharray: `${len}px`, strokeDashoffset: `${len}px` },
+          { strokeDashoffset: "0px", duration: 0.72, ease: "none" },
+          0,
+        );
+      });
       // pins light up as the line reaches them
       stops.forEach((stop, i) => {
         tl.fromTo(
@@ -96,7 +112,7 @@ export default function Experience() {
           </div>
 
           <svg
-            className="exp-map"
+            className="exp-map exp-map--wide"
             viewBox="0 0 1360 760"
             preserveAspectRatio="none"
             aria-hidden="true"
@@ -117,15 +133,46 @@ export default function Experience() {
               </linearGradient>
             </defs>
             <path className="exp-route-ghost" d={MAP_D} />
-            <path className="exp-route" d={MAP_D} pathLength={1} />
+            <path className="exp-route" d={MAP_D} />
           </svg>
 
-          <div className="exp-stops" aria-hidden="true">
+          <svg
+            className="exp-map exp-map--stack"
+            viewBox="0 0 36 100"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <defs>
+              <linearGradient
+                id="exp-route-grad-stack"
+                gradientUnits="userSpaceOnUse"
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="100"
+              >
+                <stop offset="0" stopColor="#b3202c" stopOpacity="0" />
+                <stop offset="0.22" stopColor="#b3202c" stopOpacity="0.55" />
+                <stop offset="0.62" stopColor="#b3202c" />
+                <stop offset="1" stopColor="#ffd9cf" />
+              </linearGradient>
+            </defs>
+            <path className="exp-route-ghost" d={MAP_D_STACK} />
+            <path className="exp-route exp-route--stack" d={MAP_D_STACK} />
+          </svg>
+
+          <div className="exp-stops exp-stops--wide" aria-hidden="true">
             {STOPS.map((s, i) => (
               <span key={i} className="exp-stop" style={s}>
                 <i />
               </span>
             ))}
+          </div>
+
+          <div className="exp-stops exp-stops--stack" aria-hidden="true">
+            <span className="exp-stop exp-stop--stack">
+              <i />
+            </span>
           </div>
 
           <div className="exp-card-pos">

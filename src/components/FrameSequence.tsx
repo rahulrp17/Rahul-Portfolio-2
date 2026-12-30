@@ -17,7 +17,13 @@ import { FRAME_COUNT, FRAME_RANGE_X } from "@/lib/site";
  */
 
 const STACK_ASPECT = 1.15;
-const PRELOAD_CONCURRENCY = 8;
+// Fallback only (when the packed stream is unavailable): parallel frame fetches.
+const PRELOAD_CONCURRENCY = 16;
+// The loader waits for this opening window + fonts, then the rest of the pack
+// keeps streaming in the background (decode-ahead still guards every frame).
+const BOOT_FRAMES = 16;
+const PACK_VERSION = 2;
+const PACK_CONCURRENCY = 3;
 const DECODE_CONCURRENCY = 4;
 const KEEP_BEHIND = 6;
 const KEEP_AHEAD = 16;
@@ -59,6 +65,11 @@ function FrameSequence({ onProgress }: Props) {
     const decoded = new Map<number, ImageBitmap>();
     const pending = new Set<number>();
     const attempts = new Map<number, number>();
+    // On-demand frame fetches (individual files) used when the playhead jumps
+    // ahead of a pack that is still streaming.
+    const demand = new Set<number>();
+    let primaryStreaming = false;
+    let primaryFrames = BOOT_FRAMES;
 
     let vw = 0;
     let vh = 0;
@@ -181,7 +192,15 @@ function FrameSequence({ onProgress }: Props) {
       }
       for (const i of order) {
         if (pending.size >= DECODE_CONCURRENCY) break;
-        if (i < 0 || i >= N || decoded.has(i) || pending.has(i) || !blobs[i]) continue;
+        if (i < 0 || i >= N || decoded.has(i) || pending.has(i)) continue;
+        if (!blobs[i]) {
+          // The pack may still be streaming: pull the frames around the
+          // playhead straight from their individual URLs so jumps never stall.
+          // Frames still arriving in the opening chunk are left to the stream.
+          const incoming = primaryStreaming && i < primaryFrames;
+          if (bootTriggered && !incoming && demand.size < 6) requestFrame(i);
+          continue;
+        }
         void decodeFrame(i);
       }
     }
@@ -242,18 +261,24 @@ function FrameSequence({ onProgress }: Props) {
       lastDrawn = cur;
     }
 
-    /* ---------- preload: fetch every frame, in order, 8 at a time ---------- */
-    let loaded = 0;
-    let nextIndex = 0;
+    /* ---------- preload ----------
+     * Primary path: one content-hashed pack per frame set, streamed in order.
+     * The opening BOOT_FRAMES unlock the loader; the remaining frames keep
+     * arriving in the background. Fallback: per-frame fetches, still in order.
+     */
+    let bootTriggered = false;
+    let bootPct = 0;
+    let receivedBytes = 0;
+    let bootFinalizeStarted = false;
 
-    async function fetchFrame(i: number) {
+    async function fetchSingleFrame(i: number): Promise<void> {
       for (let attempt = 0; attempt < 3 && !disposed; attempt++) {
         try {
           const res = await fetch(url(i), { cache: "force-cache" });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const blob = await res.blob();
           if (disposed) return;
-          blobs[i] = blob;
+          if (!blobs[i]) blobs[i] = blob;
           return;
         } catch {
           await sleep(200 + attempt * 300);
@@ -262,22 +287,17 @@ function FrameSequence({ onProgress }: Props) {
       if (!disposed) console.warn(`[frames] frame ${i} could not be loaded`);
     }
 
-    async function worker() {
-      while (!disposed) {
-        const i = nextIndex++;
-        if (i >= N) return;
-        await fetchFrame(i);
-        if (disposed) return;
-        loaded++;
-        if (i === 0) void decodeFrame(0);
-        // 0–96 % while downloading, the last 4 % reserved for first-frame decode + fonts.
-        onProgressRef.current(Math.min(96, Math.round((loaded / N) * 96)));
-      }
+    function requestFrame(i: number) {
+      if (disposed || i < 0 || i >= N || blobs[i] || demand.has(i)) return;
+      demand.add(i);
+      void fetchSingleFrame(i).finally(() => {
+        demand.delete(i);
+      });
     }
 
-    void (async () => {
-      await Promise.all(Array.from({ length: PRELOAD_CONCURRENCY }, () => worker()));
-      if (disposed) return;
+    async function finishBoot() {
+      if (bootFinalizeStarted || disposed) return;
+      bootFinalizeStarted = true;
 
       let guard = 0;
       while (!disposed && !decoded.has(0) && guard++ < 800) {
@@ -292,6 +312,241 @@ function FrameSequence({ onProgress }: Props) {
       if (disposed) return;
       onProgressRef.current(100);
       for (let i = 1; i <= 5; i++) void decodeFrame(i);
+    }
+
+    async function streamChunk(src: string): Promise<void> {
+      const res = await fetch(src, { cache: "force-cache" });
+      if (!res.ok || !res.body) throw new Error(`chunk HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let queued = 0;
+      let receivedNow = 0;
+      let stage = 0;
+      let first = 0;
+      let count = 0;
+      let sizes: number[] = [];
+      let headerLen = 0;
+      let bootEnd = 0;
+      let bootChunk = false;
+      let j = 0;
+
+      // Take exactly n bytes from the front of the chunk queue.
+      const consume = (n: number): Uint8Array<ArrayBuffer> | null => {
+        if (queued < n) return null;
+        const out = new Uint8Array(n);
+        let off = 0;
+        while (off < n) {
+          const c = chunks[0];
+          if (!c) return null;
+          const take = Math.min(c.length, n - off);
+          out.set(c.subarray(0, take), off);
+          off += take;
+          if (take === c.length) chunks.shift();
+          else chunks[0] = c.subarray(take);
+        }
+        queued -= n;
+        return out;
+      };
+
+      const drain = () => {
+        if (stage === 0) {
+          const h = consume(16);
+          if (!h) return;
+          if (h[0] !== 0x52 || h[1] !== 0x48 || h[2] !== 0x46 || h[3] !== 0x50) throw new Error("pack magic");
+          const dv = new DataView(h.buffer, h.byteOffset, h.byteLength);
+          if (dv.getUint8(4) !== PACK_VERSION) throw new Error("pack version");
+          first = dv.getUint32(8, true);
+          count = dv.getUint32(12, true);
+          if (count < 1 || first + count > N) throw new Error("pack bounds");
+          bootChunk = first === 0;
+          if (bootChunk) {
+            primaryStreaming = true;
+            primaryFrames = first + count;
+          }
+          stage = 1;
+        }
+        if (stage === 1) {
+          const sb = consume(count * 4);
+          if (!sb) return;
+          const dv = new DataView(sb.buffer, sb.byteOffset, sb.byteLength);
+          sizes = new Array<number>(count);
+          let total = 0;
+          for (let i = 0; i < count; i++) {
+            const size = dv.getUint32(i * 4, true);
+            sizes[i] = size;
+            total += size;
+          }
+          if (total < count || total > 64 * 1024 * 1024) throw new Error("pack size");
+          headerLen = 16 + count * 4;
+          bootEnd = 0;
+          if (bootChunk) {
+            for (let i = 0; i < Math.min(BOOT_FRAMES, count); i++) bootEnd += sizes[i];
+          }
+          stage = 2;
+        }
+        while (stage === 2 && j < count) {
+          const size = sizes[j];
+          if (!(size > 0) || size > 8 * 1024 * 1024) throw new Error("pack frame size");
+          const frame = consume(size);
+          if (!frame) break;
+          const abs = first + j;
+          // A jump may already have pulled this frame from its own URL.
+          if (!blobs[abs]) blobs[abs] = new Blob([frame], { type: "image/webp" });
+          if (abs === 0) void decodeFrame(0);
+          j++;
+          if (!bootTriggered && bootChunk && j >= Math.min(BOOT_FRAMES, count)) {
+            bootTriggered = true;
+            void finishBoot();
+          }
+        }
+        if (stage === 2 && bootChunk && !bootTriggered && bootEnd > 0) {
+          const got = Math.max(0, Math.min(receivedNow - headerLen, bootEnd));
+          const pct = Math.min(96, Math.floor((got / bootEnd) * 96));
+          if (pct > bootPct) {
+            bootPct = pct;
+            onProgressRef.current(pct);
+          }
+        }
+      };
+
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (disposed) {
+            try {
+              await reader.cancel();
+            } catch {
+              /* already closed */
+            }
+            return;
+          }
+          if (value && value.length > 0) {
+            chunks.push(value);
+            queued += value.length;
+            receivedNow += value.length;
+            receivedBytes += value.length;
+            drain();
+          }
+          if (done) break;
+        }
+        if (stage !== 2 || j < count) throw new Error("pack truncated");
+      } catch (err) {
+        try {
+          await reader.cancel();
+        } catch {
+          /* already closed */
+        }
+        throw err;
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    type PackChunk = { src?: unknown; first?: unknown };
+    type PackIndex = { sets?: Record<string, { chunks?: PackChunk[] } | undefined> };
+
+    async function preloadViaPack(): Promise<boolean> {
+      let sources: string[] = [];
+      try {
+        const res = await fetch("/frames/index.json", { cache: "no-cache" });
+        if (!res.ok) return false;
+        const data = (await res.json()) as PackIndex;
+        const list = data?.sets?.[set]?.chunks;
+        if (!Array.isArray(list)) return false;
+        const valid = list
+          .filter((c): c is { src: string; first?: number } => !!c && typeof c.src === "string")
+          .sort((a, b) => (typeof a.first === "number" ? a.first : 0) - (typeof b.first === "number" ? b.first : 0));
+        if (valid.length === 0) return false;
+        sources = valid.map((c) => c.src);
+      } catch {
+        return false;
+      }
+
+      const loadChunk = async (src: string): Promise<boolean> => {
+        for (let attempt = 0; attempt < 3 && !disposed; attempt++) {
+          try {
+            await streamChunk(src);
+            return true;
+          } catch {
+            if (disposed) return false;
+            await sleep(220 + attempt * 350);
+          }
+        }
+        return false;
+      };
+
+      // Chunk 0 carries the opening frames and unlocks the loader on its own;
+      // the remaining chunks start once it has fully arrived.
+      const firstOk = await loadChunk(sources[0]);
+      primaryStreaming = false;
+      if (!firstOk || disposed) return false;
+
+      let next = 1;
+      let allOk = true;
+      const workers = Array.from(
+        { length: Math.min(PACK_CONCURRENCY, Math.max(0, sources.length - 1)) },
+        async () => {
+          while (!disposed) {
+            const idx = next++;
+            if (idx >= sources.length) return;
+            const ok = await loadChunk(sources[idx]);
+            if (!ok) allOk = false;
+          }
+        },
+      );
+      await Promise.all(workers);
+      if (disposed) return false;
+      if (!bootTriggered) {
+        bootTriggered = true;
+        void finishBoot();
+      }
+      return allOk;
+    }
+
+    async function preloadIndividually(): Promise<void> {
+      let loaded = 0;
+      let nextIndex = 0;
+      const bootTarget = Math.min(BOOT_FRAMES, N);
+
+      async function worker() {
+        while (!disposed) {
+          const i = nextIndex++;
+          if (i >= N) return;
+          if (!blobs[i]) await fetchSingleFrame(i);
+          if (disposed) return;
+          loaded++;
+          if (i === 0) void decodeFrame(0);
+          if (!bootTriggered) {
+            if (loaded >= bootTarget) {
+              bootTriggered = true;
+              void finishBoot();
+            } else {
+              const pct = Math.min(96, Math.round((loaded / bootTarget) * 96));
+              if (pct > bootPct) {
+                bootPct = pct;
+                onProgressRef.current(pct);
+              }
+            }
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: PRELOAD_CONCURRENCY }, () => worker()));
+      if (disposed) return;
+      if (!bootTriggered) {
+        bootTriggered = true;
+        void finishBoot();
+      }
+    }
+
+    void (async () => {
+      const packed = await preloadViaPack();
+      if (disposed) return;
+      if (!packed) await preloadIndividually();
     })();
 
     /* ---------- main loop ---------- */
@@ -361,6 +616,17 @@ function FrameSequence({ onProgress }: Props) {
       },
       get set() {
         return set;
+      },
+      get loaded() {
+        let n = 0;
+        for (const b of blobs) if (b) n++;
+        return n;
+      },
+      get booted() {
+        return bootTriggered;
+      },
+      get bytes() {
+        return receivedBytes;
       },
       get frames() {
         return { vw, vh, dpr, dx, dy, dw, dh };

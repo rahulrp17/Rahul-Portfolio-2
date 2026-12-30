@@ -10,8 +10,9 @@ type Props = {
 
 /**
  * Full-screen loading veil with a large percentage counter.
- * The shown number eases toward the real preload progress and only reaches 100
- * once the sequence reports that every frame + frame 0 decode + fonts are ready.
+ * The shown number eases toward real preload progress and only reaches 100
+ * once the opening frames, frame 0 decode and fonts are ready; the remaining
+ * frames keep streaming in behind the scene while the page is usable.
  */
 export default function Loader({ progress, onSettled }: Props) {
   const [shown, setShown] = useState(0);
@@ -25,7 +26,6 @@ export default function Loader({ progress, onSettled }: Props) {
     let display = 0;
     let done = false;
     let last = performance.now();
-    const start = last;
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
@@ -33,15 +33,15 @@ export default function Loader({ progress, onSettled }: Props) {
       const target = progRef.current;
 
       if (display < target) {
-        display += (target - display) * (1 - Math.exp(-dt * 4.2)) + dt * 1.5;
+        display += (target - display) * (1 - Math.exp(-dt * 11)) + dt * 14;
         if (display > target) display = target;
       }
 
       let pct = Math.min(99, Math.floor(display));
 
-      if (target >= 100 && now - start > 900) {
-        // Everything is ready — let the counter finish at a steady pace.
-        display = Math.min(100, display + dt * 48);
+      if (target >= 100) {
+        // Everything needed for the opening screen is ready — land on 100 quickly.
+        display = Math.min(100, display + dt * 160);
         pct = Math.floor(display);
         if (display >= 99.999) {
           if (!done) {
@@ -68,11 +68,11 @@ export default function Loader({ progress, onSettled }: Props) {
       aria-live="polite"
       aria-label={`Loading ${shown} percent`}
       initial={{ opacity: 1 }}
-      exit={{ opacity: 0, transition: { duration: 0.75, ease: "easeInOut" } }}
+      exit={{ opacity: 0, transition: { duration: 0.5, ease: "easeInOut" } }}
     >
       <motion.div
         className="loader-inner"
-        exit={{ y: -22, opacity: 0, transition: { duration: 0.5, ease: [0.16, 1, 0.3, 1] } }}
+        exit={{ y: -18, opacity: 0, transition: { duration: 0.38, ease: [0.16, 1, 0.3, 1] } }}
       >
         <div className="loader-pct" aria-hidden="true">
           {String(shown).padStart(2, "0")}

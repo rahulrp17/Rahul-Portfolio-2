@@ -2675,9 +2675,9 @@ svg {
     flex: 1 1 auto;
   }
   .contact-foot {
-    font-size: 11px;
+    font-size: 11.5px;
     flex-direction: column;
-    gap: 4px;
+    gap: 8px;
     text-align: center;
   }
 
@@ -2787,22 +2787,40 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
 }
 
 /* --- experience: self-drawing route + glowing pins --- */
+/* No vector-effect here: Chromium measures dashes in screen pixels when it is
+   set, which breaks length-based self-drawing. Stroke widths are in user units
+   instead (the wide map scales ≈1–1.4×, the stacked lane scales uniformly). */
 .exp-route-ghost {
   fill: none;
   stroke: rgba(237, 230, 223, 0.09);
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-dasharray: 2 9;
-  vector-effect: non-scaling-stroke;
 }
 .exp-route {
   fill: none;
   stroke: url(#exp-route-grad);
   stroke-width: 2;
   stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
+  /* dash array/offset are set from the measured path length by GSAP */
+}
+/* stacked lane: viewBox is 36 units wide on ~119–250 px, so 0.68 ≈ 2.2–3 px */
+.exp-route--stack {
+  stroke: url(#exp-route-grad-stack);
+  stroke-width: 0.68;
+}
+.exp-map--stack .exp-route-ghost {
+  stroke-width: 0.42;
+  stroke-dasharray: 0.7 2.7;
+}
+/* landscape shows the wide route + three pins; portrait swaps to a compact
+   right-lane route + a single end pin (rules below). Both stay laid out
+   (visibility, not display) so getTotalLength() works in every browser. */
+.exp-map--stack,
+.exp-stops--stack {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 .exp-stops {
   position: absolute;
@@ -2891,11 +2909,37 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
     top: calc(var(--frame-bottom, 44vh) + 12px);
     margin-top: 0;
   }
-  .exp-stops {
-    display: none;
+  .exp-stops--wide,
+  .exp-map--wide {
+    visibility: hidden;
+    opacity: 0;
   }
-  .exp-map {
-    opacity: 0.42;
+  /* compact route in the free lane right of the character: fades in under the
+     header, sweeps down and lands on a glowing pin just above the card. The
+     lane's 36:100 aspect matches the SVG viewBox, so the path scales evenly
+     and its end (x = 30 → 44.4% in from the lane's right edge, 16% of the lane
+     height because width = 0.36 × height) is where the pin sits. */
+  .exp-stage {
+    --exp-lane-h: calc(var(--frame-bottom, 44vh) - var(--header-h) - 36px);
+  }
+  .exp-map--stack {
+    visibility: visible;
+    inset: auto 0 auto auto;
+    top: calc(var(--header-h) + 22px);
+    height: var(--exp-lane-h);
+    width: auto;
+    aspect-ratio: 36 / 100;
+    opacity: 1;
+  }
+  .exp-stops--stack {
+    visibility: visible;
+    opacity: 1;
+  }
+  .exp-stop--stack {
+    left: auto;
+    top: calc(var(--frame-bottom, 44vh) - 29px);
+    right: calc(var(--exp-lane-h) * 0.16 - 15px);
+    margin: 0;
   }
 
   /* stacked experience: heading in the band under the header, glass card
@@ -2921,7 +2965,7 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
     position: absolute;
     left: 0;
     right: 0;
-    top: calc(var(--frame-bottom, 44vh) + 8px);
+    top: calc(var(--frame-bottom, 44vh) + clamp(10px, 1.6vh, 18px));
     bottom: auto;
     transform: none;
     width: 100%;
@@ -2935,7 +2979,7 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
   }
   .contact-foot {
     position: static;
-    margin-top: 22px;
+    margin-top: clamp(30px, 4vh, 44px);
     width: 100%;
   }
 }
@@ -3246,7 +3290,12 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
   }
   /* experience: compact card so the whole entry stays above the fold */
   .exp-card-pos {
-    top: calc(var(--frame-bottom, 44vh) + 4px);
+    top: calc(var(--frame-bottom, 44vh) + clamp(10px, 1.6vh, 18px));
+  }
+  /* contact: shorter bottom inset offsets the larger footer gap, so the
+     closing block stays exactly as high as before on short phones */
+  .contact-stage {
+    padding-bottom: clamp(16px, 2.8vh, 24px);
   }
   .exp-card {
     padding: 13px 14px 11px;
@@ -3259,5 +3308,48 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
   .exp-list li {
     font-size: 11px;
     line-height: 1.32;
+  }
+}
+
+/* ==========================================================================
+   Mobile header — larger wordmark + larger menu icon (tablet + phone)
+   ========================================================================== */
+
+@media (max-width: 900px) {
+  .wordmark {
+    font-size: 19px;
+    gap: 8px;
+  }
+  .menu-btn {
+    width: 52px;
+    height: 52px;
+    margin-right: -12px;
+  }
+  .menu-btn span {
+    left: 12px;
+    width: 28px;
+    height: 2px;
+  }
+  .menu-btn span:nth-child(1) {
+    transform: translateY(-7px);
+  }
+  .menu-btn span:nth-child(2) {
+    left: 21px;
+    width: 19px;
+  }
+  .menu-btn span:nth-child(3) {
+    transform: translateY(7px);
+  }
+  .menu-btn[aria-expanded="true"] span:nth-child(1) {
+    transform: translateY(0) rotate(45deg);
+  }
+  .menu-btn[aria-expanded="true"] span:nth-child(3) {
+    transform: translateY(0) rotate(-45deg);
+  }
+}
+
+@media (max-width: 720px) {
+  .wordmark {
+    font-size: 20px;
   }
 }
