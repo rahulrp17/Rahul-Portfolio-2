@@ -66,15 +66,40 @@ export default function Projects() {
     };
 
     const apply = (p: number) => {
-      // Portrait/stacked phones: hold the first card fully on screen for the
-      // opening stretch of the pin and the last card for the closing stretch,
-      // so the reel never greets the reader with a half-cut card.
-      let f = p;
-      if (M.stack) {
-        const hold = 0.14;
-        f = Math.max(0, Math.min(1, (p - hold) / (1 - hold * 2)));
+      const n = cards.length;
+
+      // Reel position in card units (0 = first card centred, n-1 = last card
+      // centred). Desktop scrolls linearly; portrait/stacked phones keep the
+      // horizontal slide but pause on every card: a longer hold on the first
+      // card (so the reel opens fully on screen, even after a fast phone
+      // fling), a short hold on each middle card, and an eased slide between.
+      let t = p * (n - 1);
+      if (M.stack && n > 1) {
+        const endHold = 0.26;
+        const midHold = 0.16;
+        const slide = Math.max(0.04, (1 - endHold * 2 - midHold * (n - 2)) / (n - 1));
+        let cursor = 0;
+        t = n - 1;
+        for (let i = 0; i < n; i++) {
+          const hold = i === 0 || i === n - 1 ? endHold : midHold;
+          if (p <= cursor + hold) {
+            t = i;
+            break;
+          }
+          cursor += hold;
+          if (i < n - 1) {
+            if (p <= cursor + slide) {
+              const u = (p - cursor) / slide;
+              t = i + u * u * (3 - 2 * u);
+              break;
+            }
+            cursor += slide;
+          }
+        }
       }
-      const x = M.startShift - f * (M.maxX + M.startShift);
+
+      const frac = n > 1 ? t / (n - 1) : 0;
+      const x = M.startShift - frac * (M.maxX + M.startShift);
       gsap.set(track, { x });
 
       const centre = M.vpW / 2;
@@ -107,7 +132,7 @@ export default function Projects() {
 
       // On wide viewports the third card slides into view without ever becoming
       // the centre card, so hand it the counter for the final stretch of the reel.
-      const shown = !M.stack && p >= 0.7 ? cards.length - 1 : best;
+      const shown = !M.stack && p >= 0.7 ? n - 1 : best;
       if (shown !== lastIndex) {
         lastIndex = shown;
         countEl.textContent = String(shown + 1).padStart(2, "0");
