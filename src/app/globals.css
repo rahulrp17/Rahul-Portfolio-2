@@ -1745,6 +1745,16 @@ svg {
   }
 }
 
+.pv-spark {
+  animation: star-twinkle 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.pv-spark.b {
+  animation-delay: 1.2s;
+}
+
 /* --------------------------------------------------------------------------
    Certifications — 230vh: cards dealt in from the left, then flip into a grid
    -------------------------------------------------------------------------- */
@@ -3356,8 +3366,9 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
 
 /* ==========================================================================
    Projects — stacked portrait (phones + tablets): the pinned reel lives in the
-   band under the character frame, so the card is anchored to the bottom of the
-   screen and the character stays fully visible above it.
+   band under the character frame. The card is anchored to the bottom of the
+   screen and stays minimal — SVG visual + title + "View code" / "Live" — so
+   the character keeps the top half clear. Desktop/landscape keeps full copy.
    Frame bottom comes from FrameSequence (--frame-bottom); the card height is
    whatever space is left below it, with the animated visual taking the slack.
    ========================================================================== */
@@ -3381,69 +3392,44 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
     flex: 1 1 auto;
     height: auto;
     min-height: 0;
+    border-radius: 24px 24px 0 0;
   }
   .project-body {
     flex: 0 0 auto;
-    padding: 11px 15px 13px;
-    gap: 6px;
+    padding: 12px 15px 14px;
+    gap: 10px;
   }
-  .project-date {
-    line-height: 1.2;
-  }
-  .project-index {
-    font-size: 14px;
-    line-height: 1.15;
+  /* mobile card: only the visual, the project name and the two actions */
+  .project-meta,
+  .project-sub,
+  .project-desc,
+  .project-stack {
+    display: none;
   }
   .project-name {
-    font-size: clamp(24px, 7.2vw, 30px);
-  }
-  .project-sub {
-    font-size: 13.5px;
-    line-height: 1.25;
-  }
-  .project-desc {
-    font-size: 12px;
-    line-height: 1.4;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .project-stack {
-    gap: 4px;
-    margin-top: 0;
-  }
-  .project-stack .glass-chip {
-    height: 21px;
-    padding: 0 7px;
-    font-size: 10px;
+    font-size: clamp(26px, 8vw, 34px);
+    line-height: 0.95;
   }
   .project-actions {
-    margin-top: 2px;
-    gap: 8px;
+    margin-top: 0;
+    gap: 9px;
+  }
+  .project-actions .btn {
+    --btn-h: 42px;
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 0 14px;
+    font-size: 12.5px;
+  }
+}
+
+/* very short portrait viewports: keep the visual slim but still present */
+@media (max-aspect-ratio: 115/100) and (max-height: 560px) {
+  .project-visual {
+    flex: 1 1 30%;
+    min-height: 72px;
   }
   .project-actions .btn {
     --btn-h: 36px;
-    padding: 0 13px;
-    font-size: 12px;
-  }
-}
-
-/* short portrait screens: drop the paragraph so the visual still gets a
-   useful band between the character's feet and the card copy */
-@media (max-aspect-ratio: 115/100) and (max-height: 740px) {
-  .project-desc {
-    display: none;
-  }
-}
-
-/* very short portrait viewports: info-only card anchored at the bottom */
-@media (max-aspect-ratio: 115/100) and (max-height: 560px) {
-  .project-visual,
-  .project-stack {
-    display: none;
-  }
-  .project-card {
-    height: auto;
   }
 }
