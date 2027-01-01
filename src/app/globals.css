@@ -3353,3 +3353,97 @@ html:not([data-ready="true"]) .hero-copy > .hero-bottom {
     font-size: 20px;
   }
 }
+
+/* ==========================================================================
+   Projects — stacked portrait (phones + tablets): the pinned reel lives in the
+   band under the character frame, so the card is anchored to the bottom of the
+   screen and the character stays fully visible above it.
+   Frame bottom comes from FrameSequence (--frame-bottom); the card height is
+   whatever space is left below it, with the animated visual taking the slack.
+   ========================================================================== */
+
+@media (max-aspect-ratio: 115/100) {
+  .projects-viewport {
+    align-items: flex-end;
+    padding: 0 0 clamp(10px, 1.6vh, 18px);
+  }
+  .projects-track {
+    height: auto;
+    max-height: none;
+    align-items: stretch;
+  }
+  .project-card {
+    /* 100svh − frame bottom − (top gap + bottom padding) */
+    height: calc(100vh - var(--frame-bottom, 44vh) - clamp(20px, 3.2vh, 36px));
+    height: calc(100svh - var(--frame-bottom, 44vh) - clamp(20px, 3.2vh, 36px));
+  }
+  .project-visual {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+  }
+  .project-body {
+    flex: 0 0 auto;
+    padding: 11px 15px 13px;
+    gap: 6px;
+  }
+  .project-date {
+    line-height: 1.2;
+  }
+  .project-index {
+    font-size: 14px;
+    line-height: 1.15;
+  }
+  .project-name {
+    font-size: clamp(24px, 7.2vw, 30px);
+  }
+  .project-sub {
+    font-size: 13.5px;
+    line-height: 1.25;
+  }
+  .project-desc {
+    font-size: 12px;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .project-stack {
+    gap: 4px;
+    margin-top: 0;
+  }
+  .project-stack .glass-chip {
+    height: 21px;
+    padding: 0 7px;
+    font-size: 10px;
+  }
+  .project-actions {
+    margin-top: 2px;
+    gap: 8px;
+  }
+  .project-actions .btn {
+    --btn-h: 36px;
+    padding: 0 13px;
+    font-size: 12px;
+  }
+}
+
+/* short portrait screens: drop the paragraph so the visual still gets a
+   useful band between the character's feet and the card copy */
+@media (max-aspect-ratio: 115/100) and (max-height: 740px) {
+  .project-desc {
+    display: none;
+  }
+}
+
+/* very short portrait viewports: info-only card anchored at the bottom */
+@media (max-aspect-ratio: 115/100) and (max-height: 560px) {
+  .project-visual,
+  .project-stack {
+    display: none;
+  }
+  .project-card {
+    height: auto;
+  }
+}
